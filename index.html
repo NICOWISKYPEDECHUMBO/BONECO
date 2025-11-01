@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rua dos Bonecos — Cartoon Variado</title>
+<style>
+  :root{ --npc-w:82px; --npc-h:120px; --npc-gap:120px; }
+  body {margin:0; font-family:Arial, sans-serif; background:linear-gradient(#a3d5ff, #bde0fe); overflow:auto;}
+  header {display:flex; justify-content:center; align-items:center; gap:10px; background:#fff9; padding:10px; flex-wrap:wrap}
+  button,input{padding:10px; border-radius:10px; border:none; font-weight:bold;}
+  #world {position:relative; width:100%; height:78vh; overflow-x:scroll; overflow-y:hidden; scrollbar-gutter:stable both-edges; background:linear-gradient(#bde0fe 0 40%, #9aa0a6 40% 45%, #2f3640 45% 85%, #9aa0a6 85% 90%, #d87c6a 90% 100%);} 
+  #stage {position:relative; height:100%; width:1200px;}
+  .npc {position:absolute; width:var(--npc-w); height:var(--npc-h); transform:translateX(-50%); top:36%;}
+  .label{position:absolute; left:50%; transform:translateX(-50%); top:-6px; background:#000b; color:#fff; padding:2px 6px; font-size:10px; border-radius:8px; max-width:110px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .head{position:absolute; left:50%; transform:translateX(-50%); width:30px; height:30px; border-radius:50%; border:2px solid #000;}
+  .eye{position:absolute; width:5px; height:5px; border-radius:50%; background:#000; top:11px;}
+  .eye.left{left:7px;} .eye.right{right:7px;}
+  .body{position:absolute; left:50%; transform:translateX(-50%); top:32px; width:30px; height:48px; border-radius:8px;}
+  .leg{position:absolute; width:5px; height:34px; background:#111; bottom:0; border-radius:3px; transform-origin:top center;}
+  .leg.left{left:26px; animation:walkLegLeft 0.6s infinite alternate ease-in-out;}
+  .leg.right{left:44px; animation:walkLegRight 0.6s infinite alternate ease-in-out;}
+  .arm{position:absolute; top:36px; width:28px; height:5px; border-radius:3px; transform-origin:top center;}
+  .arm.left{left:8px; animation:armLeft 0.6s infinite alternate ease-in-out;}
+  .arm.right{right:8px; animation:armRight 0.6s infinite alternate ease-in-out;}
+  .head-btn {position:absolute; left:50%; transform:translateX(-50%); top:-22px; border-radius:999px; border:none; background:#9cffd9; padding:5px; cursor:pointer;}
+  @keyframes walkLegLeft {from{transform:rotate(18deg);}to{transform:rotate(-18deg);}}
+  @keyframes walkLegRight {from{transform:rotate(-18deg);}to{transform:rotate(18deg);}}
+  @keyframes armLeft {from{transform:rotate(14deg);}to{transform:rotate(-14deg);}}
+  @keyframes armRight {from{transform:rotate(-14deg);}to{transform:rotate(14deg);}}
+  @keyframes shake {0%,100%{ transform:translateX(-50%) } 25%{ transform:translateX(-55%) } 75%{ transform:translateX(-45%) } }
+  .blood {position:absolute; border-radius:50%; pointer-events:none; width:10px; height:10px; background:#d32f2f;}
+  .hint{font-size:12px; opacity:.8}
+</style>
+</head>
+<body>
+<header>
+  <h1>🏃‍♂️ Rua dos Bonecos</h1>
+  <input id="nameInput" placeholder="Nome do boneco" />
+  <button id="addBtn">Adicionar</button>
+  <input id="pdfInput" type="file" accept="application/pdf" multiple style="display:none" />
+  <button id="pickPdfBtn">Selecionar PDFs</button>
+  <button id="fromPdfBtn">Criar bonecos dos PDFs</button>
+  <button id="resetBtn">Zerar Rua</button>
+  <button id="clearStuckBtn">Limpar grudados</button>
+</header>
+<div id="world"><div id="stage"></div></div>
+
+<script>
+const world=document.getElementById('world');
+const stage=document.getElementById('stage');
+const addBtn=document.getElementById('addBtn');
+const resetBtn=document.getElementById('resetBtn');
+const nameInput=document.getElementById('nameInput');
+const pdfInput=document.getElementById('pdfInput');
+const pickPdfBtn=document.getElementById('pickPdfBtn');
+const fromPdfBtn=document.getElementById('fromPdfBtn');
+const clearStuckBtn=document.getElementById('clearStuckBtn');
+let npcs=[]; let queuedPdfNames=[];
+const skinTones=['#ffdbac','#f1c27d','#e0ac69','#c68642','#8d5524'];
+const shirtColors=['#ffcc00','#00b4d8','#e63946','#8338ec','#fb5607','#3a86ff'];
+const STORAGE_KEY='rua-bonecos:v5';
+
+function saveState(){
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(npcs.map(n=>({name:n.name,x:n.x,mode:n.mode,dir:n.dir}))));
+}
+function loadState(){
+  try{
+    const data=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');
+    if(Array.isArray(data)) data.forEach(d=>spawn(d.name,d.x,d.dir,d.mode));
+  }catch(e){console.warn('erro load',e)}
+}
+function updateStageWidth(){
+  const min=Math.max(world.clientWidth,1200);
+  const gap=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--npc-gap'))||120;
+  stage.style.width=Math.max(min,npcs.length*gap+240)+'px';
+}
+function uniqueName(base){let n=2;let name=base;const s=new Set(npcs.map(x=>x.name));while(s.has(name))name=`${base} (${n++})`;return name;}
+function nextSpawnX(){const g=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--npc-gap'))||120;return 100+npcs.length*g;}
+function placeY(m){m.el.style.top=(m.mode==='stuck'?world.clientHeight*0.9-20:world.clientHeight*0.36)+'px';}
+function spawn(name,x=null,dir=null,mode='walk'){
+  name=uniqueName(name);
+  const npc=document.createElement('div');npc.className='npc';
+  const label=document.createElement('div');label.className='label';label.textContent=name;
+  const head=document.createElement('div');head.className='head';
+  const eyeL=document.createElement('div');eyeL.className='eye left';
+  const eyeR=document.createElement('div');eyeR.className='eye right';head.append(eyeL,eyeR);
+  const body=document.createElement('div');body.className='body';
+  const armL=document.createElement('div');armL.className='arm left';const armR=document.createElement('div');armR.className='arm right';
+  const legL=document.createElement('div');legL.className='leg left';const legR=document.createElement('div');legR.className='leg right';
+  const btn=document.createElement('button');btn.className='head-btn';btn.textContent='🚦';
+  head.style.background=skinTones[Math.floor(Math.random()*skinTones.length)];
+  const c=shirtColors[Math.floor(Math.random()*shirtColors.length)];body.style.background=c;armL.style.background=c;armR.style.background=c;
+  npc.append(btn,label,head,body,armL,armR,legL,legR);
+  stage.appendChild(npc);
+  const model={name,el:npc,x:x??nextSpawnX(),dir:dir??(Math.random()<.5?-1:1),mode};
+  npcs.push(model);
+  npc.style.left=model.x+'px';placeY(model);
+  btn.onclick=()=>crossStreet(model);
+  if(mode==='stuck'){btn.disabled=true;btn.title='Já atravessou';}
+  updateStageWidth();saveState();
+}
+function crossStreet(m){if(m.mode!=='walk')return;m.mode='cross';const sy=world.clientHeight*.36,ey=world.clientHeight*.9-20;const t0=performance.now(),T=1000;
+  function step(t){const p=Math.min(1,(t-t0)/T);m.el.style.top=sy+(ey-sy)*p+'px';if(p<1)requestAnimationFrame(step);else hitWall(m);}requestAnimationFrame(step);}
+function hitWall(m){m.el.style.animation='shake .4s';for(let i=0;i<6;i++){const b=document.createElement('div');b.className='blood';b.style.left=(parseFloat(m.el.style.left)+Math.random()*40-20)+'px';b.style.top=(world.clientHeight*.9-10)+'px';stage.appendChild(b);setTimeout(()=>b.remove(),800);}m.mode='stuck';const btn=m.el.querySelector('.head-btn');if(btn){btn.disabled=true;btn.title='Já atravessou';}placeY(m);saveState();}
+function tick(){const maxX=stage.clientWidth-80,minDist=90;npcs.forEach(m=>{if(m.mode==='walk'){m.x+=m.dir*1.2;if(m.x<60){m.x=60;m.dir=1;}if(m.x>maxX){m.x=maxX;m.dir=-1;}}});for(let i=0;i<npcs.length;i++)for(let j=i+1;j<npcs.length;j++){const a=npcs[i],b=npcs[j];if(a.mode!=='walk'||b.mode!=='walk')continue;const dx=b.x-a.x;if(Math.abs(dx)<minDist){const push=(minDist-Math.abs(dx))/2;if(dx>=0){a.x-=push;b.x+=push;}else{a.x+=push;b.x-=push;}}}npcs.forEach(m=>m.el.style.left=m.x+'px');requestAnimationFrame(tick);} 
+function baseFromFilename(f){const p=f.split('.');if(p.length>1)p.pop();return p.join('.').replace(/[\-_]+/g,' ').replace(/\s+/g,' ').trim();}
+pickPdfBtn.onclick=()=>pdfInput.click();
+pdfInput.onchange=()=>{queuedPdfNames=Array.from(pdfInput.files||[]).map(f=>baseFromFilename(f.name));fromPdfBtn.textContent=queuedPdfNames.length?`Criar bonecos (${queuedPdfNames.length})`:'Criar bonecos dos PDFs';};
+fromPdfBtn.onclick=()=>{if(!queuedPdfNames.length){pdfInput.click();return;}queuedPdfNames.forEach(n=>spawn(n||'Sem nome'));queuedPdfNames=[];fromPdfBtn.textContent='Criar bonecos dos PDFs';};
+addBtn.onclick=()=>{const v=nameInput.value.trim();if(!v)return;spawn(v);nameInput.value='';};
+resetBtn.onclick=()=>{stage.innerHTML='';npcs=[];updateStageWidth();saveState();};
+clearStuckBtn.onclick=()=>{
+  // remove do DOM e do array apenas quem está grudado
+  npcs.filter(n=>n.mode==='stuck').forEach(n=>{ if(n.el && n.el.parentNode){ n.el.parentNode.removeChild(n.el); } });
+  npcs = npcs.filter(n=> n.mode!=='stuck');
+  updateStageWidth();
+  saveState();
+};
+window.onresize=()=>{npcs.forEach(placeY);updateStageWidth();};
+requestAnimationFrame(tick);updateStageWidth();loadState();
+</script>
+</body>
+</html>
